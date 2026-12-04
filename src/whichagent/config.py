@@ -17,7 +17,7 @@ DEFAULTS = {
         "suite": "",     # runs the whole suite; default: test without the file placeholders
         "report": "",    # where the runner writes per-test results when test can't take {report}
         "cache": False,
-        "test_patterns": ["tests/**", "test/**", "**/__tests__/**", "**/src/test/**", "**/testdata/**",
+        "test_patterns": ["**/tests/**", "**/test/**", "**/__tests__/**",  # at any depth: monorepo packages "**/src/test/**", "**/testdata/**",
                           "test_*.py", "*_test.py", "*_test.go", "*.test.*", "*.spec.*",
                           "*.test-*.*", "*.spec-*.*"],  # the last two: vitest type tests (x.test-d.ts) and such
         "skip_if_changed": ["uv.lock", "poetry.lock", "Pipfile.lock", "requirements*.txt", "package-lock.json",

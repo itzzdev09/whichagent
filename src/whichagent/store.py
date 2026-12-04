@@ -8,7 +8,7 @@ def state(root):
     """.whichagent/ in the repo, created with a .gitignore that keeps it out of git."""
     d = Path(root) / ".whichagent"
     if not d.exists():
-        d.mkdir()
+        d.mkdir(exist_ok=True)  # worker threads can get here at the same time
         (d / ".gitignore").write_text("*\n")
     return d
 
@@ -39,8 +39,11 @@ def tasks(d):
 
 
 def append(path, obj):
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(obj) + "\n")
+    """Add one line. A line a crash cut short is ended first, so this one isn't glued to it and lost too."""
+    with open(path, "ab+") as f:
+        f.seek(0, 2)
+        torn = f.tell() > 0 and (f.seek(-1, 2), f.read(1))[1] != b"\n"
+        f.write((b"\n" if torn else b"") + (json.dumps(obj) + "\n").encode("utf-8"))
 
 
 def latest(results, by_version=False):

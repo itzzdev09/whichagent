@@ -42,6 +42,14 @@ def regrade(cfg, task, run_dir, scope=()):
         workspace.remove(ws, box)
 
 
+def blank(task, agent, attempt, version):
+    """A result with nothing measured yet."""
+    return {"task": task["id"], "agent": agent["name"], "attempt": attempt, "status": "", "tests_pass": False,
+            "regression": None, "cost_usd": None, "tokens_in": None, "tokens_out": None, "secs": None, "turns": None,
+            "files_changed": 0, "extra_files": 0, "wrote_tests": False, "tampered": False, "flagged": [],
+            "out_of_scope": [], "agent_version": version, "model": None}
+
+
 def run_one(cfg, task, agent, attempt, keep=False):
     """One agent on one task in a fresh workspace, graded. Returns the result dict."""
     root = cfg["root"]
@@ -49,10 +57,7 @@ def run_one(cfg, task, agent, attempt, keep=False):
     version = sb.version(cfg, argv[0])
     d = store.run_dir(root, task["id"], agent["name"], version, attempt)
     d.mkdir(parents=True, exist_ok=True)
-    r = {"task": task["id"], "agent": agent["name"], "attempt": attempt, "status": "", "tests_pass": False,
-         "regression": None, "cost_usd": None, "tokens_in": None, "tokens_out": None, "secs": None, "turns": None,
-         "files_changed": 0, "extra_files": 0, "wrote_tests": False, "tampered": False, "flagged": [], "out_of_scope": [],
-         "agent_version": version, "model": None}
+    r = blank(task, agent, attempt, version)
     ws, box = workspace.create(cfg, task["id"], task["base"])
     try:
         exe = box.which(argv[0])
@@ -155,10 +160,13 @@ def run(cfg, agents, tasks, yes=False, keep=False, retry_errors=False, new_versi
                 budget["inflight"] += est
             try:
                 r = run_one(cfg, task, agent, attempt, keep)
-            except RuntimeError:
+            except (RuntimeError, OSError) as e:
                 if sb.STOP.is_set():
                     return  # interrupted: rerun on resume
-                raise
+                # this task's workspace couldn't be made (git failed, a path it can't write): record it and go on,
+                # rather than kill every other run in flight. --retry-errors reruns it.
+                r = {**blank(task, agent, attempt, versions[agent["name"]]), "status": "setup_error",
+                     "error": str(e)[-500:]}
             finally:
                 with lock:
                     budget["inflight"] -= est

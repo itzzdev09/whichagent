@@ -159,6 +159,40 @@ class Pipeline(unittest.TestCase):
         cfg = config.load(self.repo, {"repo": {"setup": "exit 1"}})
         self.assertEqual(run.run_one(cfg, self.div, cfg["agents"]["noop"], 99)["status"], "setup_error")
 
+    def test_one_broken_workspace_doesnt_stop_the_matrix(self):
+        noop = {**self.cfg["agents"]["noop"], "name": "noop-broken"}
+        real = workspace.create
+
+        def create(cfg, task_id, base):  # one task's workspace can't be made; the others run
+            if task_id == self.div["id"]:
+                raise RuntimeError("git clone: disk full")
+            return real(cfg, task_id, base)
+        with unittest.mock.patch.object(workspace, "create", create):
+            new = run.run(self.cfg, [noop], self.tasks, yes=True, log=quiet)
+        status = {r["task"]: r["status"] for r in new}
+        self.assertEqual(len(status), len(self.tasks))
+        self.assertEqual(status.pop(self.div["id"]), "setup_error")
+        self.assertEqual(set(status.values()), {"failed"})
+
+    def test_mining_skips_a_commit_that_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "calc"
+            sha = repos.calc_repo(repo)
+            shutil.copy(self.repo / "whichagent.toml", repo / "whichagent.toml")
+            cfg = config.load(repo)
+            real, bad = mine.validate, sha["div"][:7]
+
+            def validate(cfg, cm, gh):
+                if cm["sha"].startswith(bad):
+                    raise OSError("can't write")
+                return real(cfg, cm, gh)
+            with unittest.mock.patch.object(mine, "validate", validate):
+                ids = {t["id"] for t in mine.mine(cfg, log=quiet)}
+            self.assertNotIn(bad, ids)
+            self.assertTrue(ids)
+            self.assertNotIn(bad, {r["id"] for r in store.read(repo / ".whichagent" / "rejected.jsonl")})
+            self.assertIn(bad, {t["id"] for t in mine.mine(cfg, log=quiet)})  # retried next time
+
     def test_retry_errors(self):
         noop = [self.cfg["agents"]["noop"]]
         broken = config.load(self.repo, {"repo": {"setup": "exit 1"}, "run": {"attempts": 2}})

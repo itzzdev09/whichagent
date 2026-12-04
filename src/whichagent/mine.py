@@ -118,6 +118,17 @@ def validate(cfg, cm, gh):
     return task
 
 
+def _validate(cfg, cm, gh):
+    """validate, with an unexpected error (a path git can't write, a full disk) skipping only this commit.
+    Not recorded as rejected: the next mine tries it again."""
+    try:
+        return validate(cfg, cm, gh)
+    except (RuntimeError, OSError) as e:
+        if sb.STOP.is_set():
+            raise
+        return {"id": cm["sha"][:7], "reason": f"error: {e}", "retry": True}
+
+
 def mine(cfg, log=print):
     """Validate candidates in parallel until max_tasks; resumable through tasks.jsonl and rejected.jsonl."""
     sb.STOP.clear()
@@ -130,8 +141,11 @@ def mine(cfg, log=print):
     need, jobs = m["max_tasks"] - len(tasks), cfg["run"]["jobs"]
     log(f"{len(found)} candidate commits, {len(tasks)} tasks mined before"
         + ("" if gh else " (gh unavailable: statements come from commit messages)"))
+    if g.git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+        log("This clone is shallow, so most of its history is missing: run `git fetch --unshallow`"
+            " (in GitHub Actions, check out with fetch-depth: 0)")
     with cf.ThreadPoolExecutor(jobs) as ex:
-        running = {ex.submit(validate, cfg, cm, gh) for cm in itertools.islice(todo, jobs if need > 0 else 0)}
+        running = {ex.submit(_validate, cfg, cm, gh) for cm in itertools.islice(todo, jobs if need > 0 else 0)}
         try:
             while running:
                 done, running = cf.wait(running, return_when=cf.FIRST_COMPLETED)
@@ -140,7 +154,8 @@ def mine(cfg, log=print):
                     if "reason" in res or need <= 0:
                         g.rmtree(d / "bases" / f"{res['id']}.git")
                     if "reason" in res:
-                        store.append(d / "rejected.jsonl", res)
+                        if not res.pop("retry", False):
+                            store.append(d / "rejected.jsonl", res)
                         log(f"  skip {res['id']}: {res['reason']}")
                     elif need > 0:
                         store.append(d / "tasks.jsonl", res)
@@ -150,7 +165,7 @@ def mine(cfg, log=print):
                         log(f"  task {res['id']} ({res['mode']} tests, graded {graded}, "
                             f"statement from {res['statement_source']})")
                 if need > 0:
-                    running |= {ex.submit(validate, cfg, cm, gh) for cm in itertools.islice(todo, len(done))}
+                    running |= {ex.submit(_validate, cfg, cm, gh) for cm in itertools.islice(todo, len(done))}
         except BaseException:
             sb.STOP.set()
             sb.killall()

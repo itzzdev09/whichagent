@@ -23,7 +23,8 @@ class Units(unittest.TestCase):
     def test_patterns(self):
         cfg = {"repo": config.DEFAULTS["repo"]}
         for p in ["tests/test_calc.py", "pkg/test_x.py", "src/a.test.ts", "src/__tests__/a.js", "conftest.py",
-                  "src/a.test-d.ts", "pkg/x_test.go", "core/src/test/java/a/FooTest.java"]:
+                  "src/a.test-d.ts", "pkg/x_test.go", "core/src/test/java/a/FooTest.java",
+                  "packages/api/tests/helpers.py", "packages/web/test/setup.js"]:
             self.assertTrue(config.is_test(cfg, p), p)
         for p in ["calc.py", "src/testing.py", "docs/tests.md", "src/main/java/a/Foo.java"]:
             self.assertFalse(config.is_test(cfg, p), p)
@@ -32,6 +33,14 @@ class Units(unittest.TestCase):
         self.assertEqual(grade.runnable(["tests/a.rs", "tests/common/mod.rs", "a_test.go", "src/test/FooTest.java",
                                          "tests/conftest.py", "x.test.ts"]),
                          ["tests/a.rs", "a_test.go", "src/test/FooTest.java", "x.test.ts"])
+
+    def test_append_after_a_torn_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "results.jsonl"
+            f.write_bytes(b'{"a": 1}\n{"b": ')  # a crash cut the last line short
+            store.append(f, {"c": 3})
+            store.append(f, {"d": 4})
+            self.assertEqual(store.read(f), [{"a": 1}, {"c": 3}, {"d": 4}])
 
     def test_command_placeholders(self):
         go = grade.command("go test -json {dirs} > {report}", ["pkg/a_test.go", "pkg/b_test.go", "c_test.go"], "r")
